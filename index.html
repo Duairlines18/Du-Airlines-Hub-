@@ -180,10 +180,28 @@ window.DU_AIRLINES_ENV = {
 .qw-preview{max-height:340px;overflow-y:auto;scrollbar-width:thin}
 @media(min-width:1080px){.cockpit-work-area{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}}
 @media(max-width:700px){.cockpit-scroll-list{max-height:390px}.cockpit-work-area{gap:12px}.cockpit-work-area .v3-section{padding:8px 0}#qwText{min-height:240px}}
+@media(max-width:850px){
+ html,body{max-width:100%;overscroll-behavior-x:none}
+ #app,.layout,main{min-width:0;max-width:100%;box-sizing:border-box}
+ #app{overflow-x:clip}
+ .layout{grid-template-columns:minmax(0,1fr)}
+ main{padding:12px;overflow-wrap:anywhere}
+ .top{position:sticky;top:0;z-index:10}
+ nav,.v3-subnav,.v3-week-strip{max-width:100%;box-sizing:border-box;overscroll-behavior-inline:contain}
+ .grid,.week-command-row,.v3-hero,.toolbar,.card{min-width:0}
+ #modal{box-sizing:border-box;width:min(600px,calc(100% - 16px));max-height:90dvh;overflow:auto;overscroll-behavior:contain}
+ #modal input:not([type=checkbox]),#modal textarea,#modal select,.global-search{font-size:16px}
+ #main .mini,#main small,#modal .mini{font-size:13px;line-height:1.4}
+ .cockpit-hero p,.v3-day-summary p:empty{display:none}
+ .week-command-metrics .metric{min-height:64px;padding:9px}
+ .cockpit-scroll-list{max-height:none}
+ #mobileBack{flex-shrink:0;min-height:40px}
+}
+@media(min-width:851px){#mobileBack{display:none}}
 </style></head><body>
 <section id="login" class="login"><div class="card"><div class="brand">DU AIRLINES <span>ADMIN</span></div><h1 style="margin-top:18px">Private Control Room</h1><p class="muted">Secure founder access. This page is never linked from the public website.</p><form id="loginForm"><label>Email</label><input id="email" type="email" required><label>Password</label><input id="password" type="password" required><p id="loginErr" style="color:#ffb4b4"></p><button class="btn primary" style="width:100%">Log in</button><div class="login-links"><button type="button" class="linkbtn" id="forgotPassword">Forgot password?</button></div></form><div id="setupNotice" class="notice hidden">Supabase is not configured yet. Add your project values to <span class="code">config.js</span>.</div></div></section>
 <section id="recovery" class="login hidden"><div class="card"><div class="brand">DU AIRLINES <span>ADMIN</span></div><h1 style="margin-top:18px">Set New Password</h1><p class="muted">Choose a new password for your Control Room account.</p><form id="recoveryForm"><label>New password</label><input id="newPassword" type="password" minlength="8" required><label>Confirm password</label><input id="confirmPassword" type="password" minlength="8" required><p id="recoveryErr" style="color:#ffb4b4"></p><button class="btn primary" style="width:100%">Update password</button></form></div></section>
-<section id="app" class="hidden"><header class="top"><div class="brand">DU AIRLINES <span>ADMIN</span></div><div class="global-search-wrap"><input id="globalSearch" class="global-search" placeholder="Search athlete, school, programme or exercise…"><div id="globalSearchResults" class="global-search-results hidden"></div></div><button id="logout" class="btn ghost">Log out</button></header><div class="layout"><nav id="nav"></nav><main id="main"></main></div></section>
+<section id="app" class="hidden"><header class="top"><div class="brand">DU AIRLINES <span>ADMIN</span></div><button type="button" id="mobileBack" class="btn ghost" data-go-back hidden>← Back</button><div class="global-search-wrap"><input id="globalSearch" class="global-search" placeholder="Search athlete, school, programme or exercise…"><div id="globalSearchResults" class="global-search-results hidden"></div></div><button id="logout" class="btn ghost">Log out</button></header><div class="layout"><nav id="nav"></nav><main id="main"></main></div></section>
 <dialog id="modal"><form method="dialog" class="modal" id="modalForm"></form></dialog>
 <script src="hub-engagement.js?v=20261122"></script>
 <script src="qa/workout-validation.js"></script>
@@ -283,7 +301,18 @@ const prettyPrescription=p=>{
 };
 
 const programmeFutureWeeks=(programmeId,currentWeek)=>programmeWeeksFor(programmeId).filter(w=>Number(w.week_number)>Number(currentWeek));
-const programmeWeekByNumber=(programmeId,n)=>programmeWeeksFor(programmeId).find(w=>Number(w.week_number)===Number(n));
+function recipientTier(programmeId,cohort){
+  if(!cohort?.tier)return null;
+  return state.programmeTiers.find(t=>t.programme_id===programmeId&&t.name===cohort.tier)?.id||'unassigned-tier';
+}
+function contextTier(programmeId){
+  const d=contextDetails();
+  return d?.programmeId===programmeId&&!d.direct?recipientTier(programmeId,d.cohort):null;
+}
+const programmeWeekByNumber=(programmeId,n,tier=contextTier(programmeId))=>{
+  const rows=programmeWeeksFor(programmeId).filter(w=>Number(w.week_number)===Number(n)&&(w.tier_id||null)===tier);
+  return rows.length===1?rows[0]:null;
+};
 const daysForWeek=weekId=>state.trainingDays.filter(d=>d.programme_week_id===weekId);
 const blockHasContent=block=>{
   const c=block?.content||{};
@@ -291,8 +320,8 @@ const blockHasContent=block=>{
   const items=Array.isArray(c.items)?c.items:[];
   return prescriptions.length>0||items.length>0;
 };
-const weekReadiness=(programmeId,weekNumber)=>{
-  const week=programmeWeekByNumber(programmeId,weekNumber);
+const weekReadiness=(programmeId,weekNumber,tier)=>{
+  const week=programmeWeekByNumber(programmeId,weekNumber,tier);
   if(!week)return {level:'missing',label:'Not built',issues:['Week record missing'],week:null,days:0,blocks:0};
   const days=daysForWeek(week.id);
   const blocks=days.flatMap(d=>blocksForDay(d.id));
@@ -393,9 +422,9 @@ const feedbackLabel=f=>{
   return 'Needs review';
 };
 
-function weeklyPlanStatus(programmeId,number){
+function weeklyPlanStatus(programmeId,number,tier){
   if(!programmeId)return {key:'unassigned',label:'Not assigned',issue:'Assign a programme'};
-  const ready=weekReadiness(programmeId,number);
+  const ready=weekReadiness(programmeId,number,tier);
   if(!ready.week)return {key:'missing',label:'Not built',issue:'Build week '+number};
   if(ready.issues.length)return {key:'incomplete',label:isPublishedWeek(ready.week)?'Published · fix needed':'Incomplete draft',issue:ready.issues.join(' · ')};
   if(isPublishedWeek(ready.week))return {key:'published',label:'Published',issue:''};
@@ -409,9 +438,11 @@ function weeklyCommandRows(){
     ...schoolGroups.map(c=>({id:c.id,kind:'school',name:c.name,week:Number(c.current_week||1),programmeId:c.programme_id}))
   ].map(row=>{
     const programme=byId(state.programmes,row.programmeId);
-    const current=weeklyPlanStatus(row.programmeId,row.week);
+    const cohort=row.kind==='school'?byId(state.cohorts,row.id):null;
+    const tier=cohort?.tier?recipientTier(row.programmeId,cohort):null;
+    const current=weeklyPlanStatus(row.programmeId,row.week,tier);
     const last=Number(programme?.duration_weeks||0);
-    const next=last&&row.week>=last?{key:'ending',label:'Block ends this week',issue:'Plan the next block'}:weeklyPlanStatus(row.programmeId,row.week+1);
+    const next=last&&row.week>=last?{key:'ending',label:'Block ends this week',issue:'Plan the next block'}:weeklyPlanStatus(row.programmeId,row.week+1,tier);
     return {...row,current,next};
   }).sort((a,b)=>{
     const rank=x=>({missing:0,incomplete:1,unassigned:2,ending:3,draft:4,published:5})[x.key]??6;
@@ -445,6 +476,7 @@ function navigationLocation(){
     selectedWeekId:state.selectedWeekId,workspaceTab:state.workspaceTab,feedbackFocus:state.feedbackFocus};
 }
 function navigateBack(){
+  if(history.state?.duScreen && state.navigationTrail.length){history.back();return;}
   const location=state.navigationTrail.pop();
   if(!location){state.page='dashboard';state.programmeContext=null;state.selectedWeekId=null;state.workspaceTab='programme';render();return;}
   Object.assign(state,location);
@@ -453,9 +485,14 @@ function navigateBack(){
 function nav(){
   const location=navigationLocation(),stamp=JSON.stringify(location);
   if(state.navigationSnapshot&&state.navigationSnapshot.stamp!==stamp&&!state.backRestoring){
+    history.replaceState({duScreen:state.navigationSnapshot.location,scrollY:window.scrollY},'');
+    history.pushState({duScreen:location,scrollY:0},'');
+    window.scrollTo(0,0);
     state.navigationTrail.push(state.navigationSnapshot.location);
     state.navigationTrail=state.navigationTrail.slice(-20);
   }
+  if(!state.navigationSnapshot)history.replaceState({duScreen:location,scrollY:0},'');
+  document.getElementById('mobileBack').hidden=state.page==='dashboard';
   state.navigationSnapshot={stamp,location};
   state.backRestoring=false;
   document.getElementById('nav').innerHTML=
@@ -464,13 +501,14 @@ function nav(){
 }
 
 async function tableRows(table,key,order='created_at'){
-  const {data,error}=await sb.from(table).select('*').order(order,{ascending:false});
-  if(error){
-    state.loadErrors.push(`${table}: ${error.message}`);
-    state[key]=[];
-    return;
+  const rows=[];
+  for(let offset=0;;offset+=500){
+    const {data,error}=await sb.from(table).select('*').order(order,{ascending:false}).order('id').range(offset,offset+499);
+    if(error){state.loadErrors.push(table+': '+error.message);state[key]=[];return;}
+    rows.push(...data);
+    if(data.length<500)break;
   }
-  state[key]=data||[];
+  state[key]=rows;
 }
 
 async function load(){
@@ -594,7 +632,7 @@ function render(){
     m.innerHTML=`${loadWarning()}<div class="v3-hero cockpit-hero"><div><div class="kicker">DU AIRLINES · COACH COCKPIT · ${esc(today)}</div><h1>Your Coaching Week</h1><p class="muted">At a glance: who needs a workout, what is published, and whose feedback needs you.</p></div></div>
     <div class="grid week-command-metrics"><button class="card metric metric-action" data-roster-filter="active"><strong>${activeAthletes}</strong><span>Active Athletes</span></button><button class="card metric metric-action" data-page="cohorts"><strong>${activeCohorts}</strong><span>Active Schools</span></button><button class="card metric metric-action" data-running-jump><strong>${needPlan.length}</strong><span>Next Weeks Needing Work</span></button><button class="card metric metric-action" data-attention-jump><strong>${pendingFeedback}</strong><span>Feedback to Review</span></button></div>
     <div class="cockpit-work-area"><section class="v3-section" id="runningProgrammes"><div class="toolbar"><div><div class="kicker">Training Delivery</div><h2>Next Week's Plans</h2><p class="muted">${needPlan.length} of ${weekly.length} athlete/school programmes need next-week attention. Published means live and verified; a ready draft still needs publishing.</p></div></div>
-      <div class="row week-command-toolbar"><button class="btn ghost" data-overview-toggle-plans aria-pressed="${state.overviewShowAll}">${state.overviewShowAll?'Show four priority plans':'Expand all '+weekly.length+' athletes & schools'}</button></div><p class="muted mini">Showing ${shownPlans.length} of ${weekly.length} active training plans. Open a person or school to write and publish.</p>
+      <div class="row week-command-toolbar"><button type="button" class="btn ghost" data-refresh-delivery>Sync now</button><button type="button" class="btn primary" data-batch-review>Review delivery</button><button class="btn ghost" data-overview-toggle-plans aria-pressed="${state.overviewShowAll}">${state.overviewShowAll?'Show four priority plans':'Expand all '+weekly.length+' athletes & schools'}</button></div><p class="muted mini">Showing ${shownPlans.length} of ${weekly.length} active training plans. Open a person or school to write and publish.</p>
       <div class="week-command-list cockpit-scroll-list">${shownPlans.map(overviewPlanRow).join('')||'<div class="card muted">All active athlete and school next weeks are published. ✓</div>'}</div>
     </section>
     <section class="v3-section" id="needsAttention"><div class="toolbar"><div><div class="kicker">Feedback Inbox</div><h2>Feedback to Review</h2><p class="muted">${pendingFeedback} submissions from ${pending.length} people · ${priorityFeedback} need priority attention. Review one submission at a time; the full history is one tap away.</p></div></div>
@@ -691,7 +729,7 @@ function athleteForm(a={}){
     <label>Display first name<input name="display_name" required value="${esc(a.display_name||'')}"></label>
     <label class="wide">School / cohort (optional)<select name="cohort_id">${cohortOptions(a.cohort_id||'')}</select></label>
     <label class="wide">Direct programme (private / parent-managed)<select name="programme_id">${programmeOptions(a.programme_id||'')}</select><div class="field-help">Direct programme takes priority over the cohort programme for this athlete.</div></label>
-    <label>Current week<input name="current_week" type="number" min="1" max="52" value="${a.current_week||athleteCurrentWeek(a)||1}"></label>
+    <label>Current week<input name="current_week" readonly type="number" min="1" max="52" value="${a.current_week||athleteCurrentWeek(a)||1}"></label>
     <label class="wide">Internal coach note<textarea name="coach_note">${esc(a.coach_note||'')}</textarea></label>
   </div>
   ${parentSetupReview(a)}
@@ -743,7 +781,7 @@ function cohortForm(c={}){
   <div class="formgrid">
     <label class="wide">Cohort Name<input name="name" required value="${esc(c.name||'')}"></label>
     <label class="wide">Programme<select name="programme_id" required>${programmeOptions(c.programme_id||'')}</select></label>
-    <label>Current Week<input name="current_week" type="number" min="1" max="52" value="${c.current_week||1}"></label>
+    <label>Current Week<input name="current_week" ${c.id?'readonly':''} type="number" min="1" max="52" value="${c.current_week||1}"></label>
     <label>Phase<input name="current_phase" value="${esc(c.current_phase||'')}"></label>
     <label>Expected sessions / week<input name="expected_sessions_per_week" type="number" min="1" max="7" value="${c.expected_sessions_per_week||3}"></label>
     <label>Status<select name="status">${['draft','scheduled','live','completed','paused','archived'].map(x=>`<option ${c.status===x?'selected':''}>${x}</option>`).join('')}</select></label>
@@ -751,7 +789,7 @@ function cohortForm(c={}){
     <label class="wide">Internal notes<textarea name="internal_notes">${esc(c.internal_notes||'')}</textarea></label>
   </div>
   <input type="hidden" name="id" value="${c.id||''}">
-  <div class="notice">Changing Current Week changes what this cohort receives in the Hub. A live cohort only displays a week that is published and verified.</div>
+  <div class="notice">Use Plan & Publish to advance an existing cohort. A live cohort only displays a week that is published and verified.</div>
   <div class="row" style="margin-top:18px"><button value="cancel" class="btn ghost">Cancel</button><button type="button" class="btn primary" id="saveCohort">Save Cohort</button></div>`);
 }
 
@@ -785,16 +823,7 @@ function contextDetails(){
 
 function weekForCohort(cohort){
   if(!cohort?.programme_id)return null;
-  const candidates=state.programmeWeeks.filter(w=>w.programme_id===cohort.programme_id&&w.week_number===cohort.current_week);
-  if(!candidates.length)return null;
-  if(cohort.tier){
-    const tier=state.programmeTiers.find(t=>t.programme_id===cohort.programme_id&&String(t.name||'').toLowerCase()===String(cohort.tier||'').toLowerCase());
-    if(tier){
-      const exact=candidates.find(w=>w.tier_id===tier.id);
-      if(exact)return exact;
-    }
-  }
-  return candidates.find(w=>!w.tier_id)||candidates[0];
+  return programmeWeekByNumber(cohort.programme_id,cohort.current_week,recipientTier(cohort.programme_id,cohort));
 }
 
 function membersInCohort(cohortId){
@@ -935,11 +964,12 @@ function qwParseText(raw){
     }
     if(!current){current={title:'Workout',block_type:'workout',focus:'',items:[]};blocks.push(current);}
     const candidates=qwExerciseCandidates(line),best=candidates[0]||null;
-    const confident=!!best&&best.score>=80;
+    const confident=!!best&&best.score>=94&&best.score>(candidates[1]?.score||0);
+    const run=!best||!confident ? /^(?:(?:easy|tempo|steady|recovery|controlled)\s+run\b|(?:run|rest|walk|jog|recover)\b|\d+(?:[.,]\d+)?\s*(?:[x×]\s*\d+\s*)?(?:m|km|mi|s|sec|mins?|minutes?|seconds?)\b)/i.test(line):false;
     current.items.push({
       source:line,
       candidates,
-      selectedCode:confident?best.ex.code:'',
+      selectedCode:confident?best.ex.code:run?'@instruction':'',
       prescription:qwParsePrescription(line,confident?best:null),
       confident
     });
@@ -965,7 +995,7 @@ function quickWriteForm(day){
     ${published?'<div class="notice v3-status-bad"><strong>This week is currently published.</strong> Quick Write replacement is disabled for published weeks. Edit an existing block through secure publishing or prepare changes in a draft week.</div>':''}
     ${existing?`<div class="notice v3-status-bad"><strong>Existing training: ${existing} block${existing===1?'':'s'}.</strong> Saving this paste will replace this entire day's workout, not add to it. A recovery snapshot is kept.</div><label class="paste-replace-confirm"><input type="checkbox" id="qwAllowReplace"> I agree to replace this day's current workout.</label>`:''}
     <label class="wide">Write naturally, or paste from ChatGPT
-      <textarea id="qwText" rows="12" spellcheck="true" autocomplete="off" placeholder="Warm Up&#10;A March 2x20m&#10;Pogos 2x20&#10;&#10;Acceleration&#10;Falling Start 4x10m&#10;3 Point Start 3x20m, 90 sec rest&#10;&#10;Strength&#10;Split Squat 3x8 each&#10;Calf Raise 3x12"></textarea>
+      <textarea id="qwText" rows="7" spellcheck="true" autocomplete="off" placeholder="6 × 80 m at 70%, walk back&#10;Calf Raise 3 × 12&#10;Rest 2 minutes"></textarea>
     </label>
     <details class="qw-format-help"><summary>Example format (optional)</summary><div class="qw-example">Warm Up
 A March 2x20m
@@ -987,6 +1017,7 @@ Calf Raise 3x12</div></details>
       <button type="button" class="btn primary" id="saveQuickWrite" hidden>Save Draft Workout</button>
     </div>`);
 }
+function confidentSelection(item){return item.confident===true;}
 function renderQuickWritePreview(){
   const raw=document.getElementById('qwText')?.value||'';
   const blocks=qwParseText(raw);
@@ -997,12 +1028,13 @@ function renderQuickWritePreview(){
   const html=blocks.map((b,bi)=>`<div class="qw-block"><div class="kicker">${esc(b.title)}</div>${b.items.map((item,ii)=>{
     if(!item.selectedCode)unresolved++;
     const ex=item.selectedCode?exerciseByCode(item.selectedCode):null;
+    const instruction=item.selectedCode==='@instruction';
     const p=item.prescription;
     return `<div class="qw-exercise" data-qw-item data-block-index="${bi}" data-item-index="${ii}" data-source="${esc(item.source)}">
       <div><strong>${esc(ex?.name||item.source)}</strong>
-        <div class="muted mini">${p.dosage?esc(p.dosage):'No dosage'}${p.rest?' · Rest '+esc(p.rest):''}${ex?.video_id?' · Video ✓':''}</div>
-        ${item.selectedCode?`<div class="mini qw-match-good">Matched to library</div>`:`<div class="mini qw-match-bad">Needs exercise match</div>`}
-        ${!item.selectedCode?`<select class="qw-match-select" data-qw-select><option value="">Choose exercise…</option>${(item.candidates.length?item.candidates:state.exercises.filter(e=>e.active!==false).slice(0,50).map(ex=>({ex,score:0}))).map(c=>`<option value="${esc(c.ex.code)}">${esc(c.ex.name)}${c.ex.video_id?' · Video ✓':''}</option>`).join('')}</select>`:''}
+        <div class="muted mini">${p.dosage?esc(p.dosage):(instruction?'Running / coaching instruction':'No dosage')}${p.rest?' · Rest '+esc(p.rest):''}${ex?.video_id?' · Video ✓':''}</div>
+        ${item.selectedCode?`<div class="mini qw-match-good">${instruction?'Instruction · no demo required':'Matched to library'}</div>`:`<div class="mini qw-match-bad">Needs exercise match</div>`}
+        ${!confidentSelection(item)?`<select class="qw-match-select" data-qw-select><option value="">Choose exercise…</option><option value="@instruction" ${instruction?'selected':''}>Keep as written instruction</option>${(state.exercises.filter(e=>e.active!==false).map(ex=>({ex}))).map(c=>`<option value="${esc(c.ex.code)}">${esc(c.ex.name)}${c.ex.video_id?' · Video ✓':''}</option>`).join('')}</select>`:''}
       </div>
       <div><span class="pill">${esc(item.source)}</span></div>
     </div>`;
@@ -1025,7 +1057,7 @@ function quickWriteSelectionChanged(select){
   const name=row.querySelector('strong'),meta=row.querySelector('.muted.mini'),flag=row.querySelector('.qw-match-bad');
   if(ex&&name)name.textContent=ex.name;
   if(ex&&meta)meta.textContent=(item.prescription.dosage||'No dosage')+(item.prescription.rest?' · Rest '+item.prescription.rest:'')+(ex.video_id?' · Video ✓':'');
-  if(flag){flag.className='mini qw-match-good';flag.textContent='Matched to library';}
+  if(flag){flag.className='mini qw-match-good';flag.textContent=code==='@instruction'?'Written instruction':'Matched to library';}
   document.getElementById('saveQuickWrite').hidden=unresolved>0;
 }
 async function saveQuickWrite(){
@@ -1039,10 +1071,11 @@ async function saveQuickWrite(){
   if(unresolved.length){alert('Match every exercise before saving.');return;}
   const blocks=parsed.map(b=>{
     const prescriptions=(b.items||[]).map(i=>{
+      if(i.selectedCode==='@instruction')return {instruction:i.source};
       const ex=exerciseByCode(i.selectedCode),p=qwParsePrescription(i.source,ex?{ex}:null);
       return {exerciseCode:i.selectedCode,dosage:p.dosage,rest:p.rest,equipment:p.equipment,cues:p.cues};
     });
-    return {block_type:b.block_type||'workout',title:b.title||'Workout',content:{focus:b.focus||'',prescriptions,exerciseCodes:prescriptions.map(p=>p.exerciseCode)}};
+    return {block_type:b.block_type||'workout',title:b.title||'Workout',content:{focus:b.focus||'',prescriptions,exerciseCodes:prescriptions.map(p=>p.exerciseCode).filter(Boolean)}};
   });
   const qwDay=byId(state.trainingDays,dayId);
   if(liveWeekForTrainingDay(qwDay)){alert('Quick Write replacement is temporarily restricted on published weeks. Use Edit Workout Block for authenticated publishing; draft weeks still support Quick Write.');return;}
@@ -1450,12 +1483,12 @@ function openWeekPlanning(weekId){
   ];
   openModal(`<h2>Week ${week.week_number} · Plan & Publish</h2>
     <p class="muted">${esc(target.label)} · ${published?'Already published':'Unpublished draft'} · ${ready.days} training day(s), ${ready.blocks} blocks</p>
-    ${published?'<div class="notice">Already published. This action will not republish or move the athlete backward. Use the week editor to inspect content.</div>':''}
+    ${published?'<div class="notice">Review the receipt and verify this recipient’s delivery.</div>':''}
     ${ready.issues.length?`<div class="notice"><strong>Before publishing:</strong> ${esc(ready.issues.join(' · '))}</div>`:''}
     <div class="formgrid">${fields.map(([name,label,value])=>`<label class="wide">${esc(label)}<textarea data-week-plan-field="${name}" rows="2" ${published?'readonly':''}>${esc(value||'')}</textarea></label>`).join('')}</div>
     <div class="row modal-actions"><button type="button" class="btn ghost" data-close-modal>Back to programme</button>
-    ${published?'':`<button type="button" class="btn ghost" data-save-week-plan="${weekId}">Save Draft Notes</button>
-    <button type="button" class="btn primary" data-commit-publish-week="${weekId}">Review & Publish</button>`}</div>`);
+    ${published?'':`<button type="button" class="btn ghost" data-save-week-plan="${weekId}">Save Draft Notes</button>`}
+    <button type="button" class="btn primary" data-commit-publish-week="${weekId}">${published?'Verify recipient delivery':'Review & Publish'}</button></div>`);
 }
 async function persistWeekPlan(weekId){
   const week=byId(state.programmeWeeks,weekId);
@@ -1467,7 +1500,8 @@ async function persistWeekPlan(weekId){
     if(!elem)throw new Error('Week plan form is incomplete.');
     updates[key]=elem.value.trim().slice(0,1800);
   }
-  const {data,error}=await sb.from('programme_weeks').update(updates)
+  if(fields.every(k=>updates[k]===(week[k]||'')))return updates;
+  const {data,error}=await sb.from('programme_weeks').update(updates).eq('updated_at',week.updated_at)
     .eq('id',weekId).in('status',['draft','scheduled']).is('published_at',null)
     .select('id').maybeSingle();
   if(error)throw error;
@@ -1478,37 +1512,121 @@ async function saveWeekPlan(weekId){
   try{await persistWeekPlan(weekId);document.getElementById('modal').close();await load();render();}
   catch(error){alert(error.message||'Unable to save weekly plan.');}
 }
+async function coachRpc(name,args){
+  const {data,error}=await sb.rpc(name,args);
+  if(error)throw Error(error.message);
+  return data;
+}
+async function reviewRecipient(target,weekNumber){
+  const data=await coachRpc('admin_review_week',{
+    p_target_type:target.type,p_target_id:target.id,p_week_number:weekNumber
+  });
+  if(data?.issues?.length)throw Error(data.issues.join('\n'));
+  if(!data?.revision||!data.week_id)throw Error('Could not resolve a reviewed week.');
+  return data;
+}
+async function deliverReviewed(target,review){
+  let receipt=review.receipt_id;
+  if(!receipt){
+    try{
+      const saved=await coachRpc('admin_commit_week',{
+        p_target_type:target.type,p_target_id:target.id,p_week_number:review.week_number,
+        p_week_id:review.week_id,p_approved_revision:review.revision
+      });
+      receipt=saved.receipt_id;
+    }catch(error){
+      // A lost HTTP response can follow a committed transaction.
+      const fresh=await reviewRecipient(target,review.week_number).catch(()=>null);
+      if(fresh?.revision!==review.revision||!fresh.receipt_id)throw error;
+      receipt=fresh.receipt_id;
+    }
+  }
+  if(!receipt)throw Error('Could not confirm the publication receipt. Refresh delivery.');
+  try{
+    const {data,error}=await sb.functions.invoke('verify-week-delivery',{body:{receipt_id:receipt}});
+    if(error||data?.receipt_id!==receipt||!data.verified_at)throw Error();
+    return 'Verified · Week '+review.week_number+' · '+data.days+' days · receipt '+receipt;
+  }catch{
+    return 'Published · verification pending · receipt '+receipt+'. Reopen this week and tap Verify recipient delivery.';
+  }
+}
+let batchReviews=[];
+async function openDeliveryBoard(){
+  const marker=crypto.randomUUID();
+  openModal('<h2>Review delivery</h2><div id="deliveryReviews" data-request="'+marker+'">Checking assignments and holds…</div>');
+  const rows=weeklyCommandRows();
+  const entries=await Promise.all(rows.map(async row=>{
+    const target={type:row.kind==='school'?'cohort':'athlete',id:row.id,label:row.name};
+    try{return {target,week:row.week+1,review:await reviewRecipient(target,row.week+1)};}
+    catch(error){return {target,week:row.week+1,error:error.message};}
+  }));
+  const holder=document.getElementById('deliveryReviews');
+  if(holder?.dataset.request!==marker)return;
+  batchReviews=entries;
+  holder.innerHTML=entries.map((item,i)=>`<div class="card"><label><input type="checkbox" data-delivery-index="${i}" ${item.error?'disabled':''}> ${esc(item.target.label)} · Week ${item.week}</label>
+    ${item.error?`<p>${esc(item.error)}</p>`:reviewDetails(item.review)}</div>`).join('')+
+    '<button class="btn primary" type="button" data-batch-commit>Approve selected weeks</button> <button class="btn ghost" type="button" data-close-modal>Back</button>';
+}
+function reviewDetails(review){
+  return '<details><summary>'+review.days+' training days · Review prescriptions</summary>'+
+    (review.plan||[]).map(d=>'<p><strong>'+esc(d.day)+'</strong></p>'+d.blocks.map(b=>
+      '<p>'+esc(b.title)+'</p><ul>'+b.lines.map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul>').join('')).join('')+'</details>';
+}
+async function publishSelection(button){
+  const selected=[...document.querySelectorAll('[data-delivery-index]:checked')].map(el=>batchReviews[Number(el.dataset.deliveryIndex)]);
+  if(!selected.length){alert('Select the reviewed weeks to approve.');return;}
+  if(!confirm('Approve publication for '+selected.map(x=>x.target.label+' W'+x.week).join(', ')+'?'))return;
+  button.disabled=true;
+  const holder=document.getElementById('deliveryReviews');
+  holder.replaceChildren();
+  for(const item of selected){
+    const line=document.createElement('p');holder.append(line);line.textContent=item.target.label+' · Publishing…';
+    try{line.textContent=item.target.label+' · '+await deliverReviewed(item.target,item.review);}
+    catch(error){line.textContent=item.target.label+' · '+error.message;}
+  }
+  await load();
+}
+async function showDeliveryResult(target,review){
+  const result=await deliverReviewed(target,review);
+  await load();
+  const receipt=(await reviewRecipient(target,review.week_number).catch(()=>null))?.receipt_id;
+  openModal('<h2>'+esc(target.label)+'</h2><p>'+esc(result)+'</p>'+
+    (receipt?'<button type="button" class="btn ghost" data-recover-receipt="'+esc(receipt)+'">Recover snapshot as draft</button> ':'')+
+    '<button class="btn ghost" data-close-modal type="button">Done</button>');
+}
+async function recoverReceipt(receipt){
+  const number=prompt('Recover the approved snapshot into which unused future week?');
+  if(!number)return;
+  try{
+    await coachRpc('admin_recover_week_draft',{p_receipt:receipt,p_new_week:Number(number)});
+    await load();alert('Recovered as draft Week '+number+'.');
+  }catch(error){alert(error.message);}
+}
+
 async function publishProgrammeWeek(weekId){
   const week=byId(state.programmeWeeks,weekId);
   const target=publishTargetForCurrentContext(week);
   if(!week||!target){alert('Cannot identify programme recipient.');return;}
-  if(isPublishedWeek(week)){alert('This week is already published. No changes made.');return;}
+
   if(Number(week.week_number)<Number(target.current||1)){
     alert('This is an older week. Publishing it could move the current programme backward. No changes made.');return;
   }
   const button=document.querySelector('[data-commit-publish-week]');
   if(button)button.disabled=true;
   try{
-    await persistWeekPlan(weekId);
-    await load();
-    const fresh=byId(state.programmeWeeks,weekId);
-    const ready=weekReadiness(fresh.programme_id,fresh.week_number);
-    if(ready.level==='missing'||ready.level==='incomplete')
-      throw new Error('Week notes saved as a draft. Finish the training days and blocks before publishing: '+ready.issues.join(' · '));
-    const audience=state.athletes.filter(a=>a.access_status==='active'&&athleteProgrammeId(a)===fresh.programme_id).length;
-    if(!confirm(`Publish Week ${fresh.week_number} for ${target.label}?
-
-${ready.days} training days · ${ready.blocks} workout blocks.
-${audience>1?'This programme is shared by '+audience+' active athletes. ':''}Publishing makes this week live and advances the selected ${target.type} to Week ${fresh.week_number}.
-
-Confirm only after reviewing exercise dosage, rest and video matches.`))return;
-    const {error}=await sb.rpc('admin_publish_programme_week',{
-      p_week_id:weekId,p_target_type:target.type,p_target_id:target.id
-    });
-    if(error)throw error;
-    document.getElementById('modal').close();
-    await load();state.selectedWeekId=weekId;render();
-    alert('Week '+fresh.week_number+' published for '+target.label+'.');
+    if(!isPublishedWeek(week))await persistWeekPlan(weekId);
+    const review=await reviewRecipient(target,week.week_number);
+    if(review.week_id!==weekId)throw Error('The selected tier or assignment changed. Reopen this week.');
+    if(!review.receipt_id){
+      openModal('<h2>Review Week '+week.week_number+' · '+esc(target.label)+'</h2>'+reviewDetails(review)+
+        '<button class="btn primary" type="button" id="approveReviewedWeek">Approve & publish</button> <button type="button" class="btn ghost" data-close-modal>Back</button>');
+      document.querySelector('#approveReviewedWeek').onclick=async e=>{
+        e.currentTarget.disabled=true;
+        try{await showDeliveryResult(target,review);}catch(error){alert(error.message);openWeekPlanning(weekId);}
+      };
+      return;
+    }
+    await showDeliveryResult(target,review);
   }catch(error){alert(error.message||'Unable to publish this programme week.');}
   finally{if(button)button.disabled=false;}
 }
@@ -1591,9 +1709,9 @@ function renderProgrammeEditor(m){
   const d=contextDetails();
   if(!d){state.page='dashboard';render();return;}
   const {label,account,programmeId,currentWeek,direct,cohort}=d;
-  const programme=byId(state.programmes,programmeId),weeks=programmeWeeksFor(programmeId);
+  const programme=byId(state.programmes,programmeId),weeks=programmeWeeksFor(programmeId).filter(w=>(w.tier_id||null)===contextTier(programmeId));
   let week=state.selectedWeekId?byId(state.programmeWeeks,state.selectedWeekId):weeks.find(w=>Number(w.week_number)===Number(currentWeek));
-  if(!week||week.programme_id!==programmeId)week=weeks.find(w=>Number(w.week_number)===Number(currentWeek))||weeks[0]||null;
+  if(!weeks.some(w=>w.id===week?.id))week=weeks.find(w=>Number(w.week_number)===Number(currentWeek))||weeks[0]||null;
   const selectedWeekNumber=week?.week_number||currentWeek,days=week?daysForWeek(week.id).sort((a,b)=>(a.sort_order||0)-(b.sort_order||0)):[];
   const athleteId=d.ctx.type==='athlete'?account?.id:null;
   const allFeedback=state.feedback.filter(f=>(athleteId&&f.athlete_id===athleteId)||(!athleteId&&cohort?.id&&f.cohort_id===cohort.id)).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
@@ -1967,7 +2085,8 @@ function renderSettings(m){
 function openModal(html){
   const d=document.getElementById('modal'),f=document.getElementById('modalForm');
   f.innerHTML=html;
-  d.showModal();
+  if(!d.open)d.showModal();
+  d.scrollTop=0;
 }
 
 async function save(table,obj,id){
@@ -2010,6 +2129,15 @@ function publishedWeekReady(programmeId,weekNumber){
   return state.programmeWeeks.some(w=>w.programme_id===programmeId&&w.week_number===weekNumber&&w.published_at&&w.verification_status==='verified'&&(w.status==='live'||w.status==='completed'));
 }
 
+window.addEventListener('popstate',e=>{
+  if(!e.state?.duScreen)return;
+  const dialog=document.getElementById('modal');
+  if(dialog.open)dialog.close();
+  const i=state.navigationTrail.findLastIndex(x=>JSON.stringify(x)===JSON.stringify(e.state.duScreen));
+  if(i>=0)state.navigationTrail.splice(i);
+  Object.assign(state,e.state.duScreen);state.backRestoring=true;render();
+  requestAnimationFrame(()=>window.scrollTo(0,e.state.scrollY||0));
+});
 document.addEventListener('input',e=>{
   if(e.target?.id!=='copyDestinationSearch')return;
   const sourceId=document.querySelector('[data-preview-cross-copy]')?.dataset.previewCrossCopy;
@@ -2023,6 +2151,7 @@ document.addEventListener('input',e=>{
   if(preview)preview.innerHTML='';
 });
 document.addEventListener('change',e=>{
+  if(e.target.matches('[data-qw-select]')){quickWriteSelectionChanged(e.target);return;}
   if(!e.target.matches('[data-visit-period]'))return;
   const search=document.getElementById('search')?.value;
   state.visitPeriod=e.target.value;
@@ -2062,6 +2191,10 @@ document.addEventListener('click',async e=>{
   const clearFeedback=e.target.closest('[data-feedback-clear]');
   if(clearFeedback){state.feedbackFocus=null;render();return;}
 
+  if(e.target.closest('[data-refresh-delivery]')){e.target.disabled=true;await load();return;}
+  if(e.target.closest('[data-batch-review]')){await openDeliveryBoard();return;}
+  if(e.target.closest('[data-batch-commit]')){await publishSelection(e.target.closest('[data-batch-commit]'));return;}
+  if(e.target.closest('[data-recover-receipt]')){await recoverReceipt(e.target.closest('[data-recover-receipt]').dataset.recoverReceipt);return;}
   const goBack=e.target.closest('[data-go-back]');
   if(goBack){navigateBack();return;}
   const closeModal=e.target.closest('[data-close-modal]');
@@ -2115,7 +2248,7 @@ document.addEventListener('click',async e=>{
   if(quickWrite){const day=byId(state.trainingDays,quickWrite.dataset.quickWrite);if(day)return quickWriteForm(day);}
 
   const qwSelect=e.target.closest('[data-qw-select]');
-  if(qwSelect){quickWriteSelectionChanged(qwSelect);return;}
+  if(qwSelect)return;
 
   const addDay=e.target.closest('[data-add-day]');
   if(addDay){const week=byId(state.programmeWeeks,addDay.dataset.addDay);if(week)return addTrainingDayForm(week);}
@@ -2279,7 +2412,7 @@ document.addEventListener('click',async e=>{
       display_name:String(f.get('display_name')||'').trim(),
       cohort_id:f.get('cohort_id')||null,
       programme_id:f.get('programme_id')||null,
-      current_week:Math.max(1,Number(f.get('current_week')||1)),
+      ...(id?{}:{current_week:Math.max(1,Number(f.get('current_week')||1))}),
       coach_note:String(f.get('coach_note')||'').trim()
     },id);
   }
@@ -2306,7 +2439,7 @@ document.addEventListener('click',async e=>{
     return save('cohorts',{
       name:String(f.get('name')||'').trim(),
       programme_id:programmeId||null,
-      current_week:week,
+      ...(id?{}:{current_week:week}),
       current_phase:String(f.get('current_phase')||'').trim(),
       expected_sessions_per_week:Math.min(7,Math.max(1,+f.get('expected_sessions_per_week')||3)),
       status,

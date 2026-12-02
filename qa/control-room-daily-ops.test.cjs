@@ -21,7 +21,7 @@ test('weekly command board groups private athletes and real schools without doub
   assert.ok(html.includes('Expand all'));
 });
 test('publication status differentiates draft, published, missing and incomplete',()=>{
-  assert.ok(html.includes('function weeklyPlanStatus(programmeId,number){'));
+  assert.ok(html.includes('function weeklyPlanStatus(programmeId,number,tier){'));
   assert.ok(html.includes("label:'Draft ready to publish'"));
   assert.ok(html.includes("label:'Published'"));
   assert.ok(html.includes("'Incomplete draft'"));

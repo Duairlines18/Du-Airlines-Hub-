@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const ctx={};vm.createContext(ctx);const path='qa/workout-validation.js';if(fs.existsSync(path))vm.runInContext(fs.readFileSync(path,'utf8'),ctx);
 const check=(blocks,library)=>{assert.equal(typeof ctx.workoutDeliveryIssues,'function');return ctx.workoutDeliveryIssues(blocks,library)};
-const library=[{code:'STR01',name:'Calf Raise',active:true,video_url:'https://www.youtube.com/watch?v=example'}];
+const library=[{code:'STR01',name:'Calf Raise',active:true,video_url:'https://www.youtube.com/watch?v=abcdefghijk'}];
 test('publication check rejects missing demo and incomplete dose',()=>{
  const blocks=[{title:'Strength',content:{prescriptions:[{exerciseCode:'STR01',dosage:''}]}}];
  const errors=check(blocks,library.map(e=>({...e,video_url:''})));
@@ -19,7 +19,7 @@ test('explicit instruction-only prescriptions are valid and empty instructions f
  assert.ok(check([{content:{prescriptions:[{instruction:''}]}}],library).length>0);
 });
 test('a more specific movement is not mistaken for its shorter parent name',()=>{
- const ex=[{code:'A',name:'Dead Bug',active:true,video_url:'https://www.youtube.com/watch?v=example'},{code:'B',name:'Dead Bug Heel Tap',active:true,video_url:'https://www.youtube.com/watch?v=example2'}];
+ const ex=[{code:'A',name:'Dead Bug',active:true,video_url:'https://www.youtube.com/watch?v=abcdefghijk'},{code:'B',name:'Dead Bug Heel Tap',active:true,video_url:'https://www.youtube.com/watch?v=ABCDEFGHIJK'}];
  assert.equal(check([{content:{items:['Dead Bug Heel Tap — 2 × 6'],video_links:[{item_index:0,exercise:'Dead Bug Heel Tap'}]}}],ex).length,0);
 });
 
@@ -28,7 +28,7 @@ test('rejects a stored URL that differs from the canonical exercise',()=>{
  assert.ok(errors.some(e=>/stale or incorrect demo URL/.test(e)));
 });
 test('rejects a demo for the wrong structured exercise code',()=>{
- const second={code:'STR02',name:'Soleus Hold',active:true,video_url:'https://youtu.be/soleus'};
+ const second={code:'STR02',name:'Soleus Hold',active:true,video_url:'https://youtu.be/zyxwvutsrqp'};
  const errors=check([{content:{items:['Calf Raise — 3 x 10'],videoLinksAlignWithPrescriptions:true,prescriptions:[{exerciseCode:'STR02',dosage:'3 x 10'}],video_links:[{item_index:0,exercise:'Calf Raise',video_url:library[0].video_url}]}}],[...library,second]);
  assert.ok(errors.some(e=>/does not match prescribed exercise code/.test(e)));
 });
@@ -42,7 +42,13 @@ test('rejects duplicate active exercise names as ambiguous',()=>{
 });
 
 test('mixed-format legacy rows do not assume positional prescription alignment',()=>{
- const second={code:'STR02',name:'Soleus Hold',active:true,video_url:'https://youtu.be/soleus'};
+ const second={code:'STR02',name:'Soleus Hold',active:true,video_url:'https://youtu.be/zyxwvutsrqp'};
  const errors=check([{content:{items:['Calf Raise — 3 x 10'],prescriptions:[{exerciseCode:'STR02',dosage:'3 x 10'}],video_links:[{item_index:0,exercise:'Calf Raise',video_url:library[0].video_url}]}}],[...library,second]);
  assert.ok(!errors.some(e=>/does not match prescribed exercise code/.test(e)));
+});
+
+test('reviewed structured demo and legacy text row can use different indices',()=>{
+ const content={prescriptions:[{exerciseCode:'STR01',dosage:'2 × 12'}],video_links:[{item_index:0,exercise:'Calf Raise'}]};
+ assert.deepEqual(Array.from(check([{content}],library)),[]);
+ assert.ok(check([{content}],[{...library[0],video_url:'https://www.youtube.com/playlist?list=fixture'}]).length);
 });

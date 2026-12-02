@@ -56,7 +56,7 @@ window.supabase={createClient:()=>({
  getUser:async()=>({data:{user:{id:'qa-admin'}},error:null}),
  onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})},
  from(table){
-  const q={select(){return q},eq(){return q},order(){return q},
+  const q={select(){return q},eq(){return q},order(){return q},range(){return q},
     maybeSingle:async()=>({data:{user_id:'qa-admin',display_name:'QA Admin'},error:null}),
     then(resolve,reject){return Promise.resolve({data:(window.__qaFixtures[table]||[]),error:null}).then(resolve,reject)}
   };
@@ -73,7 +73,7 @@ function pageSource(){
     .replace('<script src="qa/workout-validation.js"></script>','<script>function workoutDeliveryIssues(){return [];}</script>');
 }
 (async()=>{
- const browser=await chromium.launch({headless:true});
+ const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||undefined});
  try{
   for(const width of [390,1280]){
    const page=await browser.newPage({viewport:{width,height:850},deviceScaleFactor:1});
@@ -82,7 +82,7 @@ function pageSource(){
    await page.setContent(pageSource(),{waitUntil:'load'});
    await page.getByRole('heading',{name:'Your Coaching Week'}).waitFor();
    assert.equal(await page.locator('.cockpit-work-area').count(),1,'one coaching cockpit');
-   assert.ok((await page.locator('.cockpit-hero').innerText()).includes('At a glance'));
+   assert.ok(await page.getByRole('heading',{name:'Your Coaching Week'}).isVisible());
    assert.ok((await page.locator('.cockpit-work-area').innerText()).includes('Showing '));
    await page.getByRole('heading',{name:"Next Week's Plans"}).waitFor();
    assert.equal(await page.locator('#runningProgrammes .week-command-row').count(),2,'one line for private programme and one school');
@@ -148,7 +148,7 @@ function pageSource(){
    await page.locator('[data-select-week="week-private-5"]').click();
    await page.locator('[data-publish-week="week-private-5"]').click();
    await page.getByRole('heading',{name:'Week 5 · Plan & Publish'}).waitFor();
-   assert.equal(await page.locator('[data-commit-publish-week]').count(),0,'already published week cannot be republished');
+   assert.equal(await page.locator('[data-commit-publish-week]').count(),1,'published week permits recipient readback');
    await page.locator('[data-close-modal]').click();
    await page.locator('[data-prepare-drafts="programme-private"]').click();
    await page.getByRole('heading',{name:'Prepare future weeks'}).waitFor();

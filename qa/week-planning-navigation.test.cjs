@@ -11,8 +11,8 @@ test('week publishing opens a review and writing modal instead of an immediate c
    assert.ok(source.includes(fragment),fragment);
  assert.ok(source.includes("if(publishWeek){openWeekPlanning(publishWeek.dataset.publishWeek);return;}"));
  assert.ok(source.includes('This is an older week. Publishing it could move the current programme backward'));
- assert.ok(source.includes("if(isPublishedWeek(week)){alert('This week is already published."));
- assert.ok(source.includes("sb.rpc('admin_publish_programme_week'"));
+ assert.ok(source.includes("if(!review.receipt_id){"));
+ assert.ok(source.includes("coachRpc('admin_commit_week'"));
  assert.ok(source.includes("isSchoolAthlete(d.account)&&d.cohort?.organization_id"));
  assert.ok(source.includes("return {type:'cohort',id:d.cohort.id,label:d.cohort.name+' (school programme)'"));
  assert.ok(!source.includes("Publish Week ${week.week_number} to ${audience}?\\n\\n"));

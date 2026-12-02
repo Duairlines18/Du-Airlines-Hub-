@@ -29,8 +29,8 @@ test('one-page summary displays explicit upcoming publish/draft state',()=>{
 test('all editing and controlled publishing remains in the workspace',()=>{
  for(const marker of ['data-quick-write=','data-edit-day=','data-add-block=','data-add-exercise=','data-publish-week=','data-commit-publish-week=','data-cross-copy-week=','data-prepare-drafts='])
   assert.ok(html.includes(marker),marker);
- assert.ok(html.includes("sb.rpc('admin_publish_programme_week'"));
- assert.ok(html.includes("if(isPublishedWeek(week)){alert('This week is already published"));
+ assert.ok(html.includes("coachRpc('admin_commit_week'"));
+ assert.ok(html.includes("if(!review.receipt_id){"));
  assert.ok(html.includes('This is an older week. Publishing it could move the current programme backward'));
 });
 test('advanced CRM content is expandable and same screen, not deleted',()=>{
