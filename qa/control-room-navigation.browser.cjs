@@ -180,7 +180,7 @@ function pageSource(){
    assert.equal(await page.locator('[data-write-next-week]').count(),1,'single action persists after draft creation');
    await page.locator('#nav [data-page="athletes"]').click();
    await page.getByRole('heading',{name:'Athletes'}).waitFor();
-   await page.locator('[data-go-back]').first().click();
+   await page.locator('[data-go-back]:visible').first().click();
    await page.getByRole('heading',{name:'Takunda Mutizwa'}).waitFor();
    await page.locator('#nav [data-page="athletes"]').click();
    await page.getByRole('heading',{name:'Athletes'}).waitFor();

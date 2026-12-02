@@ -230,4 +230,42 @@ begin
 end $$;
 revoke all on function public.admin_recover_week_draft(uuid,integer) from public,anon,service_role;
 grant execute on function public.admin_recover_week_draft(uuid,integer) to authenticated;
+-- The signed-in Control Room and coach-authorized integrations save the same draft.
+create function public.admin_save_week_notepad(p_target_type text,p_target_id uuid,p_week_number integer,p_week_id uuid,
+ p_expected_revision text,p_days jsonb,p_replace boolean default false)
+returns uuid language plpgsql security definer set search_path=pg_catalog,public as $$
+declare w public.programme_weeks; review jsonb; entry jsonb; day uuid; n integer; key text; seen text[]:='{}'; b jsonb;
+begin
+ perform delivery_private.require_coach();
+ perform pg_advisory_xact_lock(81234,718);
+ lock table public.programme_weeks in share row exclusive mode;
+ lock table public.training_days,public.session_blocks in share row exclusive mode;
+ select * into strict w from public.programme_weeks where id=p_week_id;
+ review:=delivery_private.review_week(p_target_type,p_target_id,p_week_number);
+ if (review->>'week_id')::uuid is distinct from w.id or p_expected_revision is null or review->>'revision' is distinct from p_expected_revision then raise exception 'Draft changed. Preview the latest week before saving'; end if;
+ if w.status not in ('draft','scheduled') or w.published_at is not null then raise exception 'Open an unpublished draft week'; end if;
+ if jsonb_typeof(p_days) is distinct from 'array' or jsonb_array_length(p_days) not between 1 and 7 then raise exception 'Supply one to seven training days'; end if;
+ for entry in select jsonb_array_elements(p_days) loop
+  key:=trim(entry->>'day');
+  if nullif(key,'') is null or length(key)>80 or lower(key)=any(seen) then raise exception 'Select each training day once'; end if;
+  seen:=array_append(seen,lower(key));
+  if jsonb_typeof(entry->'blocks') is distinct from 'array' or jsonb_array_length(entry->'blocks')<1 then raise exception 'Add workout lines for %', key; end if;
+  select count(*),(array_agg(id))[1] into n,day from public.training_days where programme_week_id=w.id and lower(trim(day_key))=lower(key);
+  if n>1 then raise exception 'Ambiguous training day: %',key; end if;
+  if day is null then
+    insert into public.training_days(programme_week_id,day_key,title,sort_order)
+    select w.id,key,coalesce(nullif(entry->>'title',''),key),coalesce(max(sort_order),0)+1 from public.training_days where programme_week_id=w.id returning id into day;
+  elsif exists(select 1 from public.session_blocks where training_day_id=day) and p_replace is not true then
+    raise exception '% already contains training. Confirm replacement first',key;
+  end if;
+  for b in select jsonb_array_elements(entry->'blocks') loop
+    if jsonb_typeof(b->'content') is distinct from 'object' then raise exception '%: invalid workout block',key; end if;
+    if exists(select from delivery_private.block_issues(b->'content')) then raise exception '% · %: %',key,b->>'title',(select string_agg(x,E'\n') from delivery_private.block_issues(b->'content') x); end if;
+  end loop;
+  perform public.admin_replace_training_day_blocks(day,entry->'blocks');
+ end loop;
+ return w.id;
+end $$;
+revoke all on function public.admin_save_week_notepad(text,uuid,integer,uuid,text,jsonb,boolean) from public,anon,service_role;
+grant execute on function public.admin_save_week_notepad(text,uuid,integer,uuid,text,jsonb,boolean) to authenticated;
 commit;

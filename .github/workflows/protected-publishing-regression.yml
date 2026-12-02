@@ -26,4 +26,5 @@ jobs:
         run: |
           sudo systemctl start postgresql
           sudo -u postgres createdb du_delivery_ci
-          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d du_delivery_ci -f "$PWD/qa/reviewed-week-database.sql"
+          sudo -u postgres createuser -s "$USER"
+          psql -X -v ON_ERROR_STOP=1 -d du_delivery_ci -f "$PWD/qa/reviewed-week-database.sql"

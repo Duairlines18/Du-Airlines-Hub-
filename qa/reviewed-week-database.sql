@@ -17,6 +17,92 @@ create table exercises(id uuid default gen_random_uuid(),code text,name text,act
 create table weekly_checkin_holds(athlete_id uuid,released_at timestamptz);
 create table programme_versions(id uuid primary key default gen_random_uuid(),programme_week_id uuid,snapshot jsonb,change_note text,changed_by uuid);
 create function admin_publish_programme_week(uuid,text,uuid) returns void language sql as $$select$$;
+CREATE OR REPLACE FUNCTION public.admin_replace_training_day_blocks(p_training_day_id uuid, p_blocks jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_count integer := 0;
+  v_week_id uuid;
+  v_snapshot jsonb;
+begin
+  if not exists (
+    select 1 from public.admin_profiles ap
+    where ap.user_id = (select auth.uid())
+  ) then
+    raise exception 'Admin access required';
+  end if;
+
+  if p_training_day_id is null then
+    raise exception 'Training day is required';
+  end if;
+
+  select td.programme_week_id into v_week_id
+  from public.training_days td
+  where td.id = p_training_day_id;
+
+  if v_week_id is null then
+    raise exception 'Training day not found';
+  end if;
+
+  if p_blocks is null or jsonb_typeof(p_blocks) <> 'array' then
+    raise exception 'Blocks must be a JSON array';
+  end if;
+
+  select jsonb_build_object(
+    'training_day', to_jsonb(td),
+    'session_blocks', coalesce(jsonb_agg(to_jsonb(sb) order by sb.sort_order) filter (where sb.id is not null), '[]'::jsonb)
+  )
+  into v_snapshot
+  from public.training_days td
+  left join public.session_blocks sb on sb.training_day_id = td.id
+  where td.id = p_training_day_id
+  group by td.id;
+
+  insert into public.programme_versions(programme_week_id,snapshot,change_note,changed_by)
+  values (
+    v_week_id,
+    jsonb_build_object('type','training_day_snapshot','data',v_snapshot),
+    'Automatic snapshot before Quick Write replacement',
+    (select auth.uid())
+  );
+
+  delete from public.session_blocks
+  where training_day_id = p_training_day_id;
+
+  insert into public.session_blocks (
+    training_day_id,
+    block_type,
+    title,
+    sort_order,
+    content,
+    athlete_note,
+    staff_note,
+    admin_note
+  )
+  select
+    p_training_day_id,
+    coalesce(nullif(b.value->>'block_type',''), 'workout'),
+    nullif(b.value->>'title',''),
+    b.ordinality::integer,
+    coalesce(b.value->'content', '{}'::jsonb),
+    nullif(b.value->>'athlete_note',''),
+    nullif(b.value->>'staff_note',''),
+    nullif(b.value->>'admin_note','')
+  from jsonb_array_elements(p_blocks) with ordinality as b(value, ordinality);
+
+  get diagnostics v_count = row_count;
+
+  return jsonb_build_object(
+    'ok', true,
+    'training_day_id', p_training_day_id,
+    'blocks_written', v_count,
+    'snapshot_created', true
+  );
+end;
+$function$
+;
 \ir ../supabase/migrations/20261201000100_reviewed_week_delivery.sql
 do $$
 declare coach uuid:=gen_random_uuid(); athlete uuid:=gen_random_uuid(); pid uuid:=gen_random_uuid(); w uuid; day uuid; receipt uuid; reviewed jsonb; result jsonb; school uuid:=gen_random_uuid(); tier uuid:=gen_random_uuid(); sw uuid;
@@ -50,6 +136,10 @@ begin
  perform finish_week_readback(receipt,reviewed->>'revision');
  assert (select verified_at is not null from week_delivery_receipts where id=receipt);
  perform admin_recover_week_draft(receipt,3);
+ reviewed:=admin_review_week('athlete',athlete,3);
+ perform admin_save_week_notepad('athlete',athlete,3,(reviewed->>'week_id')::uuid,reviewed->>'revision',
+ '[{"day":"Tuesday","blocks":[{"title":"Session","block_type":"workout","content":{"prescriptions":[{"instruction":"6 × 80 m, walk back"}]}}]}]',false);
+ assert exists(select from training_days d join session_blocks b on b.training_day_id=d.id where d.day_key='Tuesday' and b.content#>>'{prescriptions,0,instruction}'='6 × 80 m, walk back');
  assert (select count(*)=1 from programme_weeks where week_number=3 and status='draft');
  insert into programme_tiers values(tier,pid,'Foundation');
  insert into cohorts(id,programme_id,current_week,tier,status) values(school,pid,1,'Foundation','live');

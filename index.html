@@ -976,6 +976,71 @@ function qwParseText(raw){
   }
   return blocks.filter(b=>b.items.length);
 }
+function parseWeekNotepad(raw,defaultDay,existing){
+  const result=[],known=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+  const normalize=key=>known.find(d=>d.slice(0,3).toLowerCase()===key.slice(0,3).toLowerCase())||key;
+  let current;
+  function day(key,title){
+    const matches=existing.filter(d=>normalize(d.day_key)===normalize(key));
+    if(matches.length>1)throw Error('Choose the exact day in the session notepad for '+key);
+    const entry={day:matches[0]?.day_key||key,title,lines:[]};
+    if(result.some(d=>d.day===entry.day))throw Error('Combine both entries for '+key);
+    result.push(entry);return entry;
+  }
+  for(const source of raw.split(/\r?\n/)){
+    const line=source.trim().replace(/^[#*•\s]+/,'').replace(/\*\*/g,'').trim();
+    if(!line)continue;
+    const h=line.match(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s*(?:$|[:—–-]\s*(.*)$)/i);
+    if(h){current=day(normalize(h[1]),normalize(h[1]));if(h[2])current.lines.push(h[2]);continue;}
+    current??=day(defaultDay,defaultDay);current.lines.push(line);
+  }
+  if(!result.length||result.some(d=>!d.lines.length))throw Error('Enter at least one workout line for each day.');
+  return result;
+}
+async function openWeekNotepad(weekId){
+  const week=byId(state.programmeWeeks,weekId),target=publishTargetForCurrentContext(week);
+  if(!week||!target||isPublishedWeek(week))return;
+  const existing=daysForWeek(weekId);
+  const labels=[...new Set([...existing.map(d=>d.day_key),'Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'])];
+  openModal('<h2>Write Week '+week.week_number+'</h2><p>'+esc(target.label)+'</p><label>Day for unlabelled lines<select id="draftFirstDay">'+labels.map(d=>'<option>'+esc(d)+'</option>').join('')+
+    '</select></label><label>Workout draft<textarea id="wholeDraft" rows="8" placeholder="6 × 80 m at 70%, walk back&#10;Calf Raise 3 × 12&#10;&#10;Wednesday&#10;Easy run 20 minutes"></textarea></label>'+
+    '<p>Write one session, or add weekday names to split the week. Each exercise and running instruction gets a review before saving.</p><button type="button" id="reviewWholeDraft" class="btn primary">Review draft</button><div id="wholePreview"></div>');
+  document.getElementById('reviewWholeDraft').onclick=async()=>{
+    const preview=document.getElementById('wholePreview'),raw=document.getElementById('wholeDraft').value,first=document.getElementById('draftFirstDay').value;
+    try{
+      const review=await coachRpc('admin_review_week',{p_target_type:target.type,p_target_id:target.id,p_week_number:week.week_number});
+      if(!review.revision||review.week_id!==week.id)throw Error('Resolve the recipient and tier before saving.');
+      const days=parseWeekNotepad(raw,first,existing).map(d=>({...d,blocks:qwParseText(d.lines.join('\n'))}));
+      if(days.some(d=>!d.blocks.length))throw Error('A day has no workout lines.');
+      const replace=days.some(d=>existing.some(e=>e.day_key===d.day&&blocksForDay(e.id).length));
+      preview.innerHTML=days.map((d,i)=>'<h3>'+esc(d.day)+'</h3>'+d.blocks.map((b,j)=>b.items.map((row,k)=>{
+        const choices=[['','Choose a match'],['@instruction','Keep as written instruction'],...state.exercises.filter(e=>e.active).map(e=>[e.code,e.name+' · '+e.code])];
+        return '<label>'+esc(row.source)+'<select data-draft-match="'+[i,j,k].join('-')+'">'+choices.map(([v,name])=>'<option value="'+esc(v)+'" '+(v===row.selectedCode?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select></label>';
+      }).join('')).join('')).join('')+(replace?'<label><input id="wholeReplace" type="checkbox"> Replace existing training on the listed days. Keep a recovery snapshot.</label>':'')+
+        '<button type="button" class="btn primary" id="saveWholeDraft">Save reviewed draft</button>';
+      document.getElementById('saveWholeDraft').onclick=async e=>{
+        const btn=e.currentTarget;btn.disabled=true;
+        try{
+          if(document.getElementById('wholeDraft').value!==raw||document.getElementById('draftFirstDay').value!==first)throw Error('Text or day changed. Review the draft again.');
+          if(replace&&!document.getElementById('wholeReplace').checked)throw Error('Confirm the listed day replacements.');
+          const payload=days.map((d,i)=>({day:d.day,title:d.title,blocks:d.blocks.map((b,j)=>{
+            const prescriptions=b.items.map((row,k)=>{
+              const choice=preview.querySelector('[data-draft-match="'+[i,j,k].join('-')+'"]').value;
+              if(choice==='@instruction')return {instruction:row.source};
+              const ex=exerciseByCode(choice);
+              if(!ex)throw Error(d.day+' · Choose a match for '+row.source);
+              return qwParsePrescription(row.source,{ex});
+            });
+            return {title:b.title,block_type:b.block_type,content:{prescriptions,exerciseCodes:prescriptions.map(p=>p.exerciseCode).filter(Boolean)}};
+          })}));
+          await coachRpc('admin_save_week_notepad',{p_target_type:target.type,p_target_id:target.id,p_week_number:week.week_number,p_week_id:week.id,p_expected_revision:review.revision,p_days:payload,p_replace:replace});
+          await load();openWeekPlanning(week.id);
+        }catch(err){alert(err.message);btn.disabled=false;}
+      };
+    }catch(err){preview.textContent=err.message;}
+  };
+}
+
 function openPasteWorkoutForWeek(weekId){
   const week=byId(state.programmeWeeks,weekId),ctx=contextDetails();
   if(!week||!ctx||week.programme_id!==ctx.programmeId)return;
@@ -1737,7 +1802,7 @@ function renderProgrammeEditor(m){
     <div class="toolbar"><div><div class="kicker">Write & Deliver</div><h2>Your training week</h2>
     <p class="muted">Current Week ${delivery.current} · Next Week ${delivery.next}: <strong>${esc(delivery.nextLabel)}</strong></p></div></div>
     <button class="btn primary weekly-write-main" data-write-next-week>${delivery.nextReadiness.week?'Open Next Week':'Write Next Week'}</button>
-    <div class="row weekly-write-secondary"><button class="btn ghost" data-paste-week-workout="${week?.id||''}" ${week&&!isPublishedWeek(week)?'':'disabled'}>Write / Paste Session</button><button class="btn ghost" data-prepare-drafts="${programmeId}" data-after-week="${currentWeek}">Plan 1 / 2 / 4 Weeks</button>
+    <div class="row weekly-write-secondary"><button type="button" class="btn primary" data-week-notepad="${week?.id||''}" ${week&&!isPublishedWeek(week)?'':'disabled'}>Write / paste week</button><button class="btn ghost" data-paste-week-workout="${week?.id||''}" ${week&&!isPublishedWeek(week)?'':'disabled'}>Write / Paste Session</button><button class="btn ghost" data-prepare-drafts="${programmeId}" data-after-week="${currentWeek}">Plan 1 / 2 / 4 Weeks</button>
     <button class="btn ghost" data-cross-copy-week="${week?.id||''}" ${week?'':'disabled'}>Copy Training Foundation</button></div>
     <div class="weekly-delivery-summary">
       <div><strong>${delivery.published}</strong><span>Published weeks (current onward)</span></div>
@@ -2199,6 +2264,8 @@ document.addEventListener('click',async e=>{
   if(goBack){navigateBack();return;}
   const closeModal=e.target.closest('[data-close-modal]');
   if(closeModal){document.getElementById('modal').close();return;}
+  const whole=e.target.closest('[data-week-notepad]');
+  if(whole){await openWeekNotepad(whole.dataset.weekNotepad);return;}
   const weekPaste=e.target.closest('[data-paste-week-workout]');
   if(weekPaste){openPasteWorkoutForWeek(weekPaste.dataset.pasteWeekWorkout);return;}
   const dayPaste=e.target.closest('[data-paste-day]');
