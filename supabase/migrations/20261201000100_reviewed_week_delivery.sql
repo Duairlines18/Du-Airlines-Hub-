@@ -94,6 +94,7 @@ begin
  if p_target_type='athlete' then
   select * into a from public.athletes where id=p_target_id;
   pid:=a.programme_id; cur:=a.current_week; audience:=array[a.id];
+  if a.parent_user_id is null and a.athlete_user_id is null then issues:=array_append(issues,'Link the intended recipient account before publishing a direct programme'); end if;
   if a.access_status is distinct from 'active' then issues:=array_append(issues,'Athlete access is inactive'); end if;
   if (a.parent_user_id is not null or a.athlete_user_id is not null) and not coalesce(
     (a.access_reason,a.payment_status) in (('stripe','paid'),('manual_payment','manually_confirmed'),('complimentary','not_required')),false)
@@ -118,6 +119,13 @@ begin
  if source_weeks<>1 then return jsonb_build_object('issues',array_append(issues,case when source_weeks=0 then 'No draft for the assigned week and tier' else 'Multiple matching week records' end)); end if;
  select * into w from public.programme_weeks where id=selected_week;
  if w.status not in ('draft','scheduled','live','completed') then issues:=array_append(issues,'Week status does not permit publication'); end if;
+ if w.published_at is null and (
+    exists(select 1 from public.athletes x where w.tier_id is null and x.programme_id=pid and x.access_status='active' and x.current_week=p_week_number and not(p_target_type='athlete' and x.id=p_target_id))
+    or exists(select 1 from public.cohorts x left join public.programme_tiers t on t.programme_id=x.programme_id and t.name=x.tier
+      where x.programme_id=pid and x.status='live' and x.current_week=p_week_number and ((x.tier is null and w.tier_id is null) or t.id=w.tier_id)
+      and not(p_target_type='cohort' and x.id=p_target_id))) then
+   issues:=array_append(issues,'Another active recipient already points at this unpublished week. Reconcile the shared assignment before release');
+ end if;
  snap:=delivery_private.week_snapshot(w);
  if jsonb_array_length(snap->'days')=0 then issues:=array_append(issues,'Add a training day'); end if;
  for d in select jsonb_array_elements(snap->'days') loop
@@ -268,4 +276,59 @@ begin
 end $$;
 revoke all on function public.admin_save_week_notepad(text,uuid,integer,uuid,text,jsonb,boolean) from public,anon,service_role;
 grant execute on function public.admin_save_week_notepad(text,uuid,integer,uuid,text,jsonb,boolean) to authenticated;
+-- Existing assignments change current week only within a receipted publication.
+create function delivery_private.guard_current_week() returns trigger language plpgsql security definer
+set search_path=pg_catalog,public as $$
+declare kind text:=case when tg_table_name='athletes' then 'athlete' else 'cohort' end;
+begin
+ if new.current_week is not distinct from old.current_week then return new; end if;
+ if (kind='athlete' and to_jsonb(old)->>'access_status'='active') or
+    (kind='cohort' and to_jsonb(old)->>'status'='live') then
+  if not exists(select from public.week_delivery_receipts r join public.programme_weeks w on w.id=r.programme_week_id
+    where r.target_type=kind and r.target_id=new.id and w.programme_id=new.programme_id and w.week_number=new.current_week
+    and r.xmin=pg_current_xact_id()::text::xid) then raise exception 'Use reviewed publication to advance an active recipient'; end if;
+ end if;
+ return new;
+end $$;
+create trigger reviewed_athlete_week before update of current_week on public.athletes for each row execute function delivery_private.guard_current_week();
+create trigger reviewed_cohort_week before update of current_week on public.cohorts for each row execute function delivery_private.guard_current_week();
+
+create function public.admin_prepare_tier_drafts(p_cohort uuid,p_after_week integer,p_count integer)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public as $$
+declare c public.cohorts; tier uuid; n integer; added integer[]:='{}'; present integer[]:='{}'; total integer;
+begin
+ perform delivery_private.require_coach();
+ select * into strict c from public.cohorts where id=p_cohort and status='live' for share;
+ if c.tier is null or p_count is null or p_count not in (1,2,4) or p_after_week is null or p_after_week<c.current_week or p_after_week+p_count>52 then raise exception 'Choose upcoming weeks for the assigned live tier'; end if;
+ perform 1 from public.programmes where id=c.programme_id for update;
+ select id into strict tier from public.programme_tiers where programme_id=c.programme_id and name=c.tier;
+ for n in p_after_week+1..p_after_week+p_count loop
+  select count(*) into total from public.programme_weeks where programme_id=c.programme_id and tier_id=tier and week_number=n;
+  if total>1 then raise exception 'Ambiguous week % for assigned tier',n; end if;
+  if total=1 then present:=array_append(present,n);
+  else
+   insert into public.programme_weeks(programme_id,tier_id,week_number,phase,weekly_objective,status,verification_status)
+   values(c.programme_id,tier,n,'Future training week','','draft','needs_verification');
+   added:=array_append(added,n);
+  end if;
+ end loop;
+ return jsonb_build_object('ok',true,'status','draft','published',false,'created',added,'existing',present);
+end $$;
+revoke all on function public.admin_prepare_tier_drafts(uuid,integer,integer) from public,anon,service_role;
+grant execute on function public.admin_prepare_tier_drafts(uuid,integer,integer) to authenticated;
+-- Existing single-day callers retain the same signature; the DB enforces draft-only replacement.
+alter function public.admin_replace_training_day_blocks(uuid,jsonb) set schema delivery_private;
+revoke all on function delivery_private.admin_replace_training_day_blocks(uuid,jsonb) from public,anon,authenticated,service_role;
+create function public.admin_replace_training_day_blocks(p_training_day_id uuid,p_blocks jsonb)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public as $$
+declare w public.programme_weeks;
+begin
+ perform delivery_private.require_coach();
+ perform pg_advisory_xact_lock(81234,718);
+ select pw.* into strict w from public.programme_weeks pw join public.training_days d on d.programme_week_id=pw.id where d.id=p_training_day_id for update of pw,d;
+ if w.published_at is not null or w.status not in ('draft','scheduled') then raise exception 'This day is published. Open a draft to replace it'; end if;
+ return delivery_private.admin_replace_training_day_blocks(p_training_day_id,p_blocks);
+end $$;
+revoke all on function public.admin_replace_training_day_blocks(uuid,jsonb) from public,anon,service_role;
+grant execute on function public.admin_replace_training_day_blocks(uuid,jsonb) to authenticated;
 commit;

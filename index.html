@@ -442,7 +442,8 @@ function weeklyCommandRows(){
     const tier=cohort?.tier?recipientTier(row.programmeId,cohort):null;
     const current=weeklyPlanStatus(row.programmeId,row.week,tier);
     const last=Number(programme?.duration_weeks||0);
-    const next=last&&row.week>=last?{key:'ending',label:'Block ends this week',issue:'Plan the next block'}:weeklyPlanStatus(row.programmeId,row.week+1,tier);
+    const hasNext=programmeWeekByNumber(row.programmeId,row.week+1,tier);
+    const next=last&&row.week>=last&&!hasNext?{key:'ending',label:'Block ends this week',issue:'Plan the next block'}:weeklyPlanStatus(row.programmeId,row.week+1,tier);
     return {...row,current,next};
   }).sort((a,b)=>{
     const rank=x=>({missing:0,incomplete:1,unassigned:2,ending:3,draft:4,published:5})[x.key]??6;
@@ -460,9 +461,12 @@ function feedbackReviewGroups(){
 }
 function overviewPlanRow(x){
   const status=(s)=>`<span class="week-command-status ${['missing','incomplete','unassigned'].includes(s.key)?'v3-status-bad':s.key==='published'?'v3-status-ready':''}">${esc(s.label)}</span>`;
+  const type=x.kind==='school'?'cohort':'athlete';
+  const receipt=(state.deliveryReceipts||[]).find(r=>r.target_type===type&&r.target_id===x.id&&byId(state.programmeWeeks,r.programme_week_id)?.week_number===x.week);
+  const receiptLink=receipt?`<button type="button" class="btn ghost" data-current-receipt="${esc(receipt.id)}">${receipt.verified_at?'View receipt':'Verify delivery'}</button>`:'';
   return `<div class="week-command-row"><div class="week-command-who"><strong>${esc(x.name)}</strong><small>${x.kind==='school'?'School':'Athlete'} · Week ${x.week}${x.next.issue?' · '+esc(x.next.issue):''}</small></div>
     <div class="week-command-weeks"><span><small>Current W${x.week}</small>${status(x.current)}</span><span><small>Next W${x.week+1}</small>${status(x.next)}</span></div>
-    <button class="btn ghost" ${x.kind==='school'?`data-open-cohort="${esc(x.id)}"`:`data-open-athlete="${esc(x.id)}"`}>Write / View</button></div>`;
+    <button class="btn ghost" ${x.kind==='school'?`data-open-cohort="${esc(x.id)}"`:`data-open-athlete="${esc(x.id)}"`}>Write / View</button>${receiptLink}</div>`;
 }
 function overviewFeedbackRow(g){
   const latest=g.items[0];
@@ -523,6 +527,7 @@ async function load(){
     tableRows('exercises','exercises'),
     tableRows('programmes','programmes'),
     tableRows('programme_weeks','programmeWeeks'),
+    tableRows('week_delivery_receipts','deliveryReceipts','published_at'),
     tableRows('programme_tiers','programmeTiers','sort_order'),
     tableRows('training_days','trainingDays','sort_order'),
     tableRows('session_blocks','sessionBlocks','sort_order'),
@@ -932,7 +937,7 @@ function qwParsePrescription(line,match){
   if(cueMatch)remainder=remainder.replace(cueMatch[0],'').trim().replace(/[,;:\-–—]+$/g,'').trim();
   return {
     exerciseCode:ex?.code||'',
-    dosage:remainder||ex?.default_dosage||'',
+    dosage:remainder,
     rest:restText,
     equipment:'',
     cues:cues||ex?.coaching_cues||''
@@ -991,7 +996,12 @@ function parseWeekNotepad(raw,defaultDay,existing){
     const line=source.trim().replace(/^[#*•\s]+/,'').replace(/\*\*/g,'').trim();
     if(!line)continue;
     const h=line.match(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s*(?:$|[:—–-]\s*(.*)$)/i);
-    if(h){current=day(normalize(h[1]),normalize(h[1]));if(h[2])current.lines.push(h[2]);continue;}
+    if(h){
+      const title=h[2]&&/^[a-z][a-z &/–-]+$/i.test(h[2])&&!/^(run|walk|jog|rest)\b/i.test(h[2]);
+      current=day(normalize(h[1]),title?h[2]:normalize(h[1]));
+      if(h[2]&&!title)current.lines.push(h[2]);
+      continue;
+    }
     current??=day(defaultDay,defaultDay);current.lines.push(line);
   }
   if(!result.length||result.some(d=>!d.lines.length))throw Error('Enter at least one workout line for each day.');
@@ -1499,6 +1509,13 @@ function selectProgrammeWeek(weekId){
   if(!target||!context||target.programme_id!==context.programmeId)return;
   state.selectedWeekId=target.id;state.workspaceTab='programme';render();
 }
+function prepareAssignedDrafts(args){
+  const d=contextDetails();
+  if(d?.cohort?.tier&&!d.direct)return sb.rpc('admin_prepare_tier_drafts',{
+    p_cohort:d.cohort.id,p_after_week:args.p_after_week,p_count:args.p_count
+  });
+  return sb.rpc('admin_prepare_future_week_drafts',args);
+}
 async function writeNextWeek(){
   const context=contextDetails();
   if(!context)return;
@@ -1512,7 +1529,7 @@ async function writeNextWeek(){
   const button=document.querySelector('[data-write-next-week]');
   if(button)button.disabled=true;
   try{
-    const {data,error}=await sb.rpc('admin_prepare_future_week_drafts',{
+    const {data,error}=await prepareAssignedDrafts({
       p_programme_id:context.programmeId,p_after_week:next-1,p_count:1
     });
     if(error)throw error;
@@ -1711,7 +1728,7 @@ async function prepareFutureDrafts(button){
   if(![1,2,4].includes(count)||!Number.isInteger(afterWeek)||afterWeek<1)return;
   button.disabled=true;
   try{
-    const {data,error}=await sb.rpc('admin_prepare_future_week_drafts',{
+    const {data,error}=await prepareAssignedDrafts({
       p_programme_id:programmeId,p_after_week:afterWeek,p_count:count
     });
     if(error)throw error;
@@ -2257,6 +2274,18 @@ document.addEventListener('click',async e=>{
   if(clearFeedback){state.feedbackFocus=null;render();return;}
 
   if(e.target.closest('[data-refresh-delivery]')){e.target.disabled=true;await load();return;}
+  const receiptButton=e.target.closest('[data-current-receipt]');
+  if(receiptButton){
+    const receipt=byId(state.deliveryReceipts,receiptButton.dataset.currentReceipt);
+    const week=byId(state.programmeWeeks,receipt.programme_week_id);
+    const target={type:receipt.target_type,id:receipt.target_id,label:'Week '+week.week_number};
+    try{
+      const review=await reviewRecipient(target,week.week_number);
+      if(review.receipt_id!==receipt.id)throw Error('The saved week changed. Open Plan & Publish to review its current revision.');
+      await showDeliveryResult(target,review);
+    }catch(error){alert(error.message);}
+    return;
+  }
   if(e.target.closest('[data-batch-review]')){await openDeliveryBoard();return;}
   if(e.target.closest('[data-batch-commit]')){await publishSelection(e.target.closest('[data-batch-commit]'));return;}
   if(e.target.closest('[data-recover-receipt]')){await recoverReceipt(e.target.closest('[data-recover-receipt]').dataset.recoverReceipt);return;}
