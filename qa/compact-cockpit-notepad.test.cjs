@@ -24,6 +24,6 @@ test('workout notepad reuses guarded parser, match preview and atomic save',()=>
  assert.ok(s.includes("if(unresolved.length){alert('Match every exercise before saving.')"));
 });
 test('existing week planning and publishing preserved',()=>{
- for(const token of ['data-write-next-week','data-publish-week','data-paste-week-workout','data-cross-copy-week','admin_prepare_future_week_drafts',"sb.rpc('admin_publish_programme_week'"])
+ for(const token of ['data-write-next-week','data-publish-week','data-paste-week-workout','data-cross-copy-week','admin_prepare_future_week_drafts',"coachRpc('admin_commit_week'"])
   assert.ok(s.includes(token),token);
 });

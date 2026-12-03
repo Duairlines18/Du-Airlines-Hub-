@@ -22,3 +22,9 @@ jobs:
           node --check qa/workout-validation.test.cjs
       - name: Run protected publishing regression
         run: node --test qa/*.test.cjs
+      - name: Exercise the release transaction in disposable PostgreSQL
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres createdb du_delivery_ci
+          sudo -u postgres createuser -s "$USER"
+          psql -X -v ON_ERROR_STOP=1 -d du_delivery_ci -f "$PWD/qa/reviewed-week-database.sql"

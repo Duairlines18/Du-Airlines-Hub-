@@ -4,9 +4,12 @@ function workoutDeliveryIssues(blocks, library) {
   const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const exercises = Array.isArray(library) ? library : [];
   const byCode = new Map(exercises.map(exercise => [exercise.code, exercise]));
-  const hasDemo = exercise => exercise && exercise.active !== false &&
-    (/^https:\/\/(?:www\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com)\//i.test(exercise.video_url || exercise.videoUrl || '')
-      || /^[A-Za-z0-9_-]{6,100}$/.test(exercise.video_id || exercise.videoId || ''));
+  const hasDemo = exercise => {
+    if(!exercise || exercise.active===false)return false;
+    const url=String(exercise.video_url || exercise.videoUrl || '').trim();
+    if(!url)return /^[A-Za-z0-9_-]{11}$/.test(exercise.video_id || exercise.videoId || '');
+    return /^https:\/\/(((www\.|m\.)?youtube\.com|(www\.)?youtube-nocookie\.com)\/(watch\?([^#]*&)?v=[A-Za-z0-9_-]{11}(&[^#]*)?|((shorts|embed)\/[A-Za-z0-9_-]{11}\/?)(\?[^#]*)?)|(www\.)?youtu\.be\/[A-Za-z0-9_-]{11}\/?(\?[^#]*)?)(#.*)?$/i.test(url);
+  };
   for (const block of blocks) {
     const content = block?.content || {}, label = block.title || 'Workout';
     const prescriptions = Array.isArray(content.prescriptions) ? content.prescriptions : [];
@@ -23,7 +26,7 @@ function workoutDeliveryIssues(blocks, library) {
       if (!hasDemo(byCode.get(code))) issues.push(label + ': approved active demo missing for ' + code);
     }
     for (const link of links) {
-      if (!Number.isInteger(link?.item_index) || link.item_index < 0 || typeof items[link.item_index] !== 'string') {
+      if (!Number.isInteger(link?.item_index) || link.item_index < 0 || (Array.isArray(content.items) ? typeof items[link.item_index] !== 'string' : !prescriptions[link.item_index]?.exerciseCode)) {
         issues.push(label + ': demo points to a missing instruction row'); continue;
       }
       const matches = exercises.filter(exercise => (exercise.name || exercise.title) === link.exercise && exercise.active !== false);
@@ -37,7 +40,7 @@ function workoutDeliveryIssues(blocks, library) {
           issues.push(label + ': stale or incorrect demo URL for ' + link.exercise);
         // Text rows and structured prescriptions can have different ordering.
         // Compare by index only when the block explicitly declares aligned rows.
-        const aligned = content.videoLinksAlignWithPrescriptions === true && items.length === prescriptions.length;
+        const aligned = !Array.isArray(content.items) || content.videoLinksAlignWithPrescriptions === true && items.length === prescriptions.length;
         const expected = aligned ? prescriptions[link.item_index]?.exerciseCode : null;
         if (expected && selected.code !== expected)
           issues.push(label + ': demo does not match prescribed exercise code at row ' + (link.item_index + 1));
