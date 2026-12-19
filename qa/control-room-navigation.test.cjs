@@ -50,3 +50,20 @@ test('mobile responsive and accessible interactions',()=>{
   assert.ok(html.includes('aria-pressed='));
   assert.ok(html.includes('aria-label="Athlete filters"'));
 });
+
+test('Programming Workspace link is fixed HTTPS, admin-gated and sends no credentials',()=>{
+  const source=html.slice(html.indexOf('function renderProgrammes(m){'),html.indexOf('function renderBlocks(m){'));
+  const state={admin:null,athletes:[],cohorts:[]};
+  const sandbox={state,loadWarning:()=>''};
+  vm.runInNewContext(source+';globalThis.render=renderProgrammes',sandbox);
+  const m={innerHTML:''};
+  sandbox.render(m);
+  assert.ok(!m.innerHTML.includes('Programming &amp; Institutional Enrollment'));
+  state.admin={user_id:'synthetic-admin'};
+  sandbox.render(m);
+  assert.ok(m.innerHTML.includes('href="https://duairlineseliteacademy.com/hub/programming/"'));
+  assert.ok(m.innerHTML.includes('rel="noreferrer noopener" referrerpolicy="no-referrer"'));
+  assert.equal((m.innerHTML.match(/Programming &amp; Institutional Enrollment/g)||[]).length,1);
+  assert.ok(!m.innerHTML.includes('synthetic-admin'));
+  assert.ok(m.innerHTML.includes('No active assignments.'));
+});

@@ -211,10 +211,28 @@ function pageSource(){
    await page.getByRole('heading',{name:'Programme Groups'}).waitFor();
    assert.ok((await page.locator('#main').innerText()).includes('Takunda Mutizwa'));
    assert.ok(!(await page.locator('#main').innerText()).includes("St George's College"));
+   await page.locator('#nav [data-page="programmes"]').click();
+   await page.getByRole('heading',{name:'Programme Builder'}).waitFor();
+   const workspace=page.getByRole('link',{name:'Programming & Institutional Enrollment',exact:true});
+   assert.equal(await workspace.count(),1);
+   assert.ok(await workspace.isVisible());
+   assert.equal(await workspace.getAttribute('href'),'https://duairlineseliteacademy.com/hub/programming/');
+   assert.equal(await workspace.getAttribute('referrerpolicy'),'no-referrer');
+   assert.equal(await workspace.getAttribute('rel'),'noreferrer noopener');
+   assert.ok(await page.getByRole('button',{name:'Open Programme'}).count()>0,'existing programme builder retained');
    const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);
    assert.ok(overflow<8,'unexpected page-wide horizontal overflow at '+width+': '+overflow);
    assert.deepEqual(errors,[],'JavaScript runtime errors at '+width);
+   await page.route('https://duairlineseliteacademy.com/hub/programming/',route=>route.fulfill({status:200,contentType:'text/html',body:'<h1>Synthetic Programming Workspace</h1>'}));
+   await Promise.all([page.waitForURL('https://duairlineseliteacademy.com/hub/programming/'),workspace.click()]);
+   assert.ok(await page.getByRole('heading',{name:'Synthetic Programming Workspace'}).isVisible());
    await page.close();
+   const anonymous=await browser.newPage({viewport:{width,height:850}});
+   await anonymous.setContent(pageSource().replace('getSession:async()=>({data:{session:{user:{id:\'qa-admin\'}}}})','getSession:async()=>({data:{session:null}})'),{waitUntil:'load'});
+   await anonymous.getByRole('heading',{name:'Private Control Room'}).waitFor();
+   assert.equal(await anonymous.getByRole('link',{name:'Programming & Institutional Enrollment'}).count(),0);
+   assert.equal(await anonymous.locator('#app').isVisible(),false);
+   await anonymous.close();
    process.stdout.write('Control Room navigation browser QA PASS at '+width+'px\\n');
   }
  }finally{await browser.close();}
