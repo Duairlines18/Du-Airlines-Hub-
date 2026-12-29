@@ -707,7 +707,12 @@ function renderProfessionals(m){
 }
 
 function accessButtons(kind,row){
-  if(row.access_status==='pending')return `<button class="btn ghost" data-access-kind="${kind}" data-access-id="${row.id}" data-access-action="activate">Activate Complimentary</button>`;
+  if(row.access_status==='pending'){
+    const canConvert=kind==='athlete' && row.athlete_type==='school' && row.athlete_user_id &&
+      !row.parent_user_id && !row.programme_id && !row.organization_id && !row.cohort_id;
+    const paid=canConvert?`<button type="button" class="btn primary" data-paid-private="${esc(row.id)}">Activate paid 400m athlete</button>`:'';
+    return paid+`<button class="btn ghost" data-access-kind="${kind}" data-access-id="${row.id}" data-access-action="activate">Activate Complimentary</button>`;
+  }
   if(row.access_status==='active')return `<button class="btn ghost" data-access-kind="${kind}" data-access-id="${row.id}" data-access-action="pause">Pause</button>`;
   if(row.access_status==='paused')return `<button class="btn ghost" data-access-kind="${kind}" data-access-id="${row.id}" data-access-action="resume">Resume</button>`;
   return '';
@@ -2433,6 +2438,29 @@ document.addEventListener('click',async e=>{
   const ee=e.target.closest('[data-edit-exercise]');
   if(ee)return exerciseForm(byId(state.exercises,ee.dataset.editExercise)||{});
 
+  const paidPrivate=e.target.closest('[data-paid-private]');
+  if(paidPrivate){
+    const athlete=byId(state.athletes,paidPrivate.dataset.paidPrivate);
+    if(!athlete)return;
+    openModal(`<h2>Activate paid private athlete</h2><p>${esc(athlete.full_name)} · 400m Performance Development · Four weeks</p>
+      <label>Display name<input id="paidDisplay" required maxlength="100" value="${esc(athlete.display_name||'')}"></label>
+      <label>Age<input id="paidAge" required type="number" min="1" max="100"></label>
+      <label>University<input id="paidUniversity" required maxlength="200"></label>
+      <label>Competition objective<input id="paidObjective" required maxlength="200"></label>
+      <button type="button" class="btn primary" id="confirmPaidPrivate">Confirm payment received and activate</button>`);
+    document.querySelector('#confirmPaidPrivate').onclick=async function(){
+      const inputs=['paidDisplay','paidAge','paidUniversity','paidObjective'].map(key=>document.getElementById(key));
+      if(inputs.some(input=>!input.reportValidity()))return;
+      this.disabled=true;
+      try{
+        const [name,age,university,objective]=inputs.map(input=>input.value.trim());
+        const {error}=await sb.rpc('activate_paid_private_400m',{p_athlete:athlete.id,p_display_name:name,p_age:Number(age),p_university:university,p_objective:objective});
+        if(error)throw error;
+        document.querySelector('#modal').close();await load();
+      }catch(error){alert(error.message);this.disabled=false;}
+    };
+    return;
+  }
   const access=e.target.closest('[data-access-action]');
   if(access)return changeAccountAccess(access.dataset.accessKind,access.dataset.accessId,access.dataset.accessAction);
 
