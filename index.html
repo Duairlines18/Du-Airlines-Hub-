@@ -350,7 +350,7 @@ const seriousFeedback=f=>{
   const pain=String(p.pain||'').toLowerCase();
   const attention=String(p.attention||'').toLowerCase();
   const change=String(p.programmeChange||'').toLowerCase();
-  return f?.status==='adjustment_flagged'||['moderate','significant'].includes(pain)||attention==='adjustment needed'||change==='yes';
+  return f?.status==='adjustment_flagged'||['moderate','significant'].includes(pain)||attention==='adjustment needed'||change==='yes'||['pain','unwell'].includes(p.body)||p.recovery==='unwell'||p.incompleteReason==='pain'||p.reason==='pain'||p.reason==='illness';
 };
 const accessCodeExpired=c=>!!(c.expires_at&&new Date(c.expires_at).getTime()<Date.now());
 const operationalAttention=()=>{
@@ -2010,11 +2010,28 @@ function feedbackWho(f){
 }
 function feedbackSummary(f){
   const p=f.payload||{};
+  const canonical={
+    submittedBy:{parent:'Parent / guardian','private-athlete':'Athlete'},
+    completion:{all:'All sessions',most:'Most sessions',some:'Some sessions',none:'No sessions',unknown:'Not sure'},
+    challenge:{easy:'Too easy',right:'About right',manageable:'Challenging but manageable',difficult:'Too difficult',unknown:'Not sure'},
+    recovery:{good:'Recovering well',sore:'Normal muscle soreness',fatigued:'Unusually tired',unwell:'Pain, injury or illness',unknown:'Not sure'},
+    duration:{under30:'Under 30 min','30to45':'30–45 min',over45:'Over 45 min',unknown:'Not sure'},
+    enjoyment:{yes:'Yes',mixed:'Mixed',no:'No',unknown:'Not sure'},
+    favorite:{movement:'Movement',jumping:'Jumping',strength:'Strength',core:'Core',nothing:'Nothing yet',unknown:'Not sure'},
+    body:{good:'Good',sore:'Normal soreness',pain:'Pain or tightness',unwell:'Injury or illness',unknown:'Not sure'},
+    readiness:{very_ready:'Very ready',ready:'Ready',tired:'Tired, but okay',exhausted:'Not ready / exhausted',unknown:'Not sure'},
+    incompleteReason:{school:'School / exams',schedule:'Schedule',pain:'Pain or illness',other:'Other',unknown:'Not sure'},
+    painApplicable:{yes:'Yes',no:'No',unknown:'Not sure'},movement:{yes:'Yes',no:'No',unsure:'Not sure',unknown:'Not sure'}
+  };
+  const answer=key=>canonical[key]?.[p[key]]??p[key];
   const fields=[
-    ['Submitted by',p.submitterName],['Training feel',p.trainingFeel],['Completion',p.completion],['Energy',p.energy],['Pain',p.pain],
+    ['Reported by',answer('submittedBy')],['Body',answer('body')],['Readiness',answer('readiness')],
+    ['Challenge',answer('challenge')],['Recovery',answer('recovery')],['Typical workout duration',answer('duration')],['Favourite activity',answer('favorite')],
+    ['Missed training reason',answer('incompleteReason')],['Missed training details',p.incompleteDetails],['Symptoms',p.symptoms],['Pain reported',answer('painApplicable')],['Pain severity (0–10)',p.severity],['Movement affected',answer('movement')],
+    ['Submitted by',p.submitterName],['Training feel',p.trainingFeel],['Completion',answer('completion')],['Energy',p.energy],['Pain',p.pain],
     ['Improvements',Array.isArray(p.improvements)?p.improvements.join(', '):''],
     ['Session feel',p.sessionsFeel],['Observations',Array.isArray(p.observations)?p.observations.join(', '):''],
-    ['Enjoyment',p.enjoyment],['Schedule changes',p.scheduleChanges],['Programme change',p.programmeChange],
+    ['Enjoyment',answer('enjoyment')],['Schedule changes',p.scheduleChanges],['Programme change',p.programmeChange],
     ['Load',p.load],['Movement quality',p.movementQuality],['Engagement',p.engagement],['Modified',p.modified],
     ['Workload issue',p.workloadIssue],['Attention',p.attention],['Session',p.session],['Reason',p.reason],['Note',p.note]
   ].filter(x=>x[1]!==undefined&&x[1]!==null&&String(x[1]).trim()!=='');
@@ -2026,7 +2043,7 @@ function feedbackOwnerKey(f){
 }
 function feedbackTypeLabel(type){
   return ({athlete_weekly:'Weekly Check-in',athlete_biweekly:'Biweekly Check-in',
-    parent_weekly:'Parent Check-in',coach_weekly:'Coach Check-in',
+    parent_weekly:'Parent Check-in',mandatory_week_start:'Readiness Check-in',mandatory_week_end:'Weekly Check-in',coach_weekly:'Coach Check-in',
     professional_weekly:'Professional Check-in',athlete_issue:'Training Issue'})[type]||String(type||'Feedback').replace(/_/g,' ');
 }
 function feedbackRow(f){
@@ -2056,7 +2073,7 @@ function renderFeedback(m){
     ||new Date(b.items[0].created_at)-new Date(a.items[0].created_at)
   );
   m.innerHTML=`${loadWarning()}<div class="v3-hero"><div><div class="kicker">Coaching Feedback</div><h1>${state.feedbackFocus?'Athlete Feedback':'Feedback'}</h1><p class="muted">One history per person. Open a name to review all weeks and save private notes.</p></div></div>
-  <div class="v3-actions">${state.feedbackFocus?'<button class="btn ghost" data-feedback-clear>All Feedback</button>':''}<button class="btn ghost" data-roster-filter="all">Athlete Roster</button></div>
+  <div class="v3-actions">${state.feedbackFocus?'<button class="btn ghost" data-feedback-clear>All Feedback</button>':''}<button class="btn ghost" data-roster-filter="all">Athlete Roster</button><a class="btn ghost" href="https://duairlineseliteacademy.com/hub/checkin-review/">Safety &amp; weekly check-ins</a></div>
   <div class="feedback-group-list">${groups.map(g=>{
     const pending=g.items.filter(feedbackNeedsReview).length;
     return `<details class="feedback-person" ${state.feedbackFocus?'open':''}><summary class="feedback-person-summary"><span><strong>${esc(g.name)}</strong><small>${g.items.length} submission${g.items.length===1?'':'s'} · ${pending} to review</small></span><span class="feedback-expand">View history</span></summary>
