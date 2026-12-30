@@ -28,3 +28,19 @@ test('pending queue and high priority attention work together without altering s
  assert.ok(html.includes('priority:seriousFeedback(f)?0:3'));
  assert.ok(html.includes("data-review"));
 });
+
+test('weekly parent feedback exposes all new answers, labels and existing safety fields',()=>{
+ const ctx={esc:v=>String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')};
+ vm.runInNewContext(extract('function feedbackSummary(f){','function feedbackOwnerKey(f){')+extract('function feedbackTypeLabel(type){','function feedbackRow(f){')+extract('const seriousFeedback=f=>{','const accessCodeExpired=')+';globalThis.api={feedbackSummary,feedbackTypeLabel,seriousFeedback}',ctx);
+ const {feedbackSummary,feedbackTypeLabel,seriousFeedback}=ctx.api;
+ const f={feedback_type:'mandatory_week_end',payload:{submittedBy:'parent',completion:'all',challenge:'right',recovery:'good',duration:'30to45',enjoyment:'yes',favorite:'jumping',note:'<hello>'}};
+ const summary=feedbackSummary(f);
+ for(const value of ['Parent / guardian','All sessions','About right','Recovering well','30–45 min','Yes','Jumping','&lt;hello&gt;'])assert.ok(summary.includes(value),value);
+ assert.equal(feedbackTypeLabel(f.feedback_type),'Weekly Check-in');
+ assert.equal(seriousFeedback(f),false);
+ assert.equal(seriousFeedback({payload:{recovery:'unwell'}}),true);
+ assert.equal(seriousFeedback({payload:{incompleteReason:'pain'}}),true);
+ assert.equal(seriousFeedback({payload:{body:'pain'}}),true);
+ assert.match(feedbackSummary({payload:{pain:'Moderate',enjoyment:'Mostly'}}),/Mostly/);
+ assert.ok(html.includes('https://duairlineseliteacademy.com/hub/checkin-review/'));
+});
